@@ -136,7 +136,7 @@ The same tracer (`js/skeleton.js`) serves photos, Wikimedia SVGs and font outlin
 Source-specific steps:
 - **Fonts:** before tracing, the ink is shrunk by 2 px on every side and the width added back afterwards. Strokes that only touch at a corner come apart, while a real joint, which overlaps by a full pen, holds. Without it, 詞 traced 言's second bar and 司's inner bar as one stroke. Fonts get no crack repair (their outlines are exact) and no enclosed-space check.
 - **Simplified code points:** Chinese seal fonts map GB2312 and draw the traditional seal form there (the glyph at 词 is 詞). Each trace is filed under the character it shows, using `data/s2t.js` for clear cases and a per-font table, checked by eye, for the ~80 ambiguous ones (方正 draws 後 at 后, 汉仪 draws 后).
-- **Worn stone (李陽冰):** flecks, fat compact chips and short isolated strokes are removed; fidelity is measured tolerantly, because rubbing edges are ragged. A consistency check (`c`, similarity to another sample of the character) and a review by eye (`x`) catch parts lost to damage.
+- **Worn stone (李陽冰):** flecks, fat compact chips and short isolated strokes are removed; fidelity is measured tolerantly, because rubbing edges are ragged. A consistency check (`c`, similarity to another sample of the character) and a review by eye (`x`) catch parts lost to damage. Lost joins are caught by `tools/flag_broken.py`: it counts each trace's pieces (groups of strokes that touch) and compares them with the clean 說文 sample of the character; a trace with two or more extra pieces gets `fl` ≥ 2 and is not drawn. 48 李陽冰 traces failed it, among them all three broken 利.
 
 ### The glyph database
 
@@ -198,7 +198,7 @@ After layout, every glyph goes through the same steps (`makeGlyph` in `js/engine
 | file | source | glyphs |
 |---|---|---|
 | `data/db-shuowen.js` | Wikimedia Commons, *Category:Shuowen seal script characters (SVG)*: public-domain 說文 forms from the Ancient Chinese Characters project | 3,690 (median fidelity 0.94 precision, 0.88 recall) |
-| `data/db-liyangbing.js` | 李陽冰 (Tang), 謙卦碑: two rubbing albums scanned by Japan's National Diet Library, public domain on Wikimedia Commons (*唐李少温篆書謙卦碑*) | 207 cells, 146 drawn; includes 濟 害 踰 裒 施 涉 志, which 說文 lacks |
+| `data/db-liyangbing.js` | 李陽冰 (Tang), 謙卦碑: two rubbing albums scanned by Japan's National Diet Library, public domain on Wikimedia Commons (*唐李少温篆書謙卦碑*) | 207 cells, 117 drawn; includes 亨 濟 盈 益 害 踰 裒 施 涉 鳴 鄰 征 志, which 說文 lacks |
 | `data/db-liushutong.js` | Wikimedia Commons, *Category:Liushutong script characters (SVG)* (六書通) | 2,684 glyphs of 895 characters; an anthology of mixed periods, so not used for drawing or training |
 | `data/ids.js` | cjkvi-ids `ids.txt` (GPLv2), with components mapped to their full seal forms (氵→水, 扌→手, 阝→阜/邑) | IDS for the CJK blocks |
 | `data/s2t.js` | Windows' built-in simplified-to-traditional converter | 2,191 one-to-one pairs |
@@ -212,7 +212,11 @@ python tools/fetch_commons.py --set lst                                         
 python tools/fetch_commons.py --set lyb                                          # 李陽冰 album pages
 ```
 
-Then trace them with `tools/harvest.html` (說文, 六書通) and `tools/album.html` (李陽冰: finds the dark panels on each spread, splits them into characters, pairs the cells with the 周易·謙卦 text in reading order, cleans and traces them).
+Then trace them with `tools/harvest.html` (說文, 六書通) and `tools/album.html` (李陽冰: finds the dark panels on each spread, splits them into characters, pairs the cells with the 周易·謙卦 text in reading order, cleans and traces them). After saving the 李陽冰 set, flag its broken traces:
+
+```powershell
+python -I tools/flag_broken.py data/db-liyangbing.js
+```
 
 ## Retraining the models
 
@@ -257,7 +261,7 @@ tools\.venv\Scripts\python.exe -I tools\train_placement.py
 | `js/app.js` | UI, layouts, exporters, glyph editor |
 | `data/` | glyph corpora, model weights, IDS, simplified-to-traditional table |
 | `tools/serve.py` | local server with the save endpoint |
-| `tools/harvest.html`, `tools/album.html`, `tools/fetch_commons.py`, `tools/build_ids.py` | corpus and font tracing, Commons download, IDS build |
+| `tools/harvest.html`, `tools/album.html`, `tools/fetch_commons.py`, `tools/build_ids.py`, `tools/flag_broken.py` | corpus and font tracing, Commons download, IDS build, broken-trace check |
 | `tools/train_strokes.py`, `tools/train_placement.py` | model training (PyTorch) |
 | `specimen.html` | specimen sheet of the hand-built library |
 | `docs/media/` | the images in this README |
