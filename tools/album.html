@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Album · rubbing album pages → centre-line database</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; background: #f4efe4; color: #222; }
+  .bar { position: sticky; top: 0; background: #f4efe4; padding: 6px 0; z-index: 2; }
+  textarea { width: 100%; height: 70px; font-size: 16px; }
+  #grid { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .cell { background: #fff; border: 2px solid #d8cfbd; text-align: center; font-size: 12px; padding: 2px; }
+  .cell.warn { border-color: #d9822b; } .cell.bad { border-color: #c0392b; } .cell.skip { opacity: .35; }
+  .cell canvas { display: block; }
+  .page { font: bold 12px sans-serif; width: 100%; margin-top: 6px; }
+  #log { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <b>Rubbing album → centre-line harvest</b>
+  folder <input id="dir" size="34" value="tools/cache/commons/liyangbing">
+  part <input id="part" size="10" value="liyangbing">
+  <label title="Keep small solid blobs as dot strokes. Off for worn stone, where most small blobs are chips (the 謙卦碑 text has no dots)."><input type="checkbox" id="dots"> keep dots</label>
+  <button id="run">Detect &amp; trace</button>
+  <button id="save" disabled>Save to data/db-&lt;part&gt;.js</button>
+  <span id="status"></span>
+  <div>Text in reading order (spread: right panel top→bottom, then left panel); <code>□</code> skips a cell (hexagram figure, damage):</div>
+  <textarea id="text"></textarea>
+  <div>Cells per panel overrides (<code>page=n</code>, comma separated; 0 = no text on that page): <input id="counts" size="60" value="NDL2554262-p01=0, NDL2554262-p31=0, NDL2554263-p01=0"></div>
+</div>
+<div id="log"></div>
+<div id="grid"></div>
+<script src="../js/skeleton.js"></script>
+<script src="../js/learn.js"></script>
+<script src="../data/db-shuowen.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const SK = window.ZhuanSkeleton, LRN = window.ZhuanLearn;
+const TITLE = { liyangbing: '李陽冰 謙卦碑 (Tang; NDL rubbing albums, public domain)' };
+// 李陽冰 謙卦碑: 周易·謙卦 with 彖 and 象 (the first cell of the first text spread is the hexagram figure)
+$('text').value = '□謙亨君子有終彖曰謙亨天道下濟而光明地道卑而上行天道虧盈而益謙地道變盈而流謙鬼神害盈而福謙人道惡盈而好謙謙尊而光卑而不可踰君子之終也象曰地中有山謙君子以裒多益寡稱物平施初六謙謙君子用涉大川吉象曰謙謙君子卑以自牧也六二鳴謙貞吉象曰鳴謙貞吉中心得也九三勞謙君子有終吉象曰勞謙君子萬民服也六四無不利撝謙象曰無不利撝謙不違則也六五不富以其鄰利用侵伐無不利象曰利用侵伐征不服也上六鳴謙利用行師征邑國象曰鳴謙志未得也可用行師征邑國也';
+const swBy = {};
+for (const p of window.ZHUAN_DB_PARTS || []) if (p.name === 'shuowen') for (const s of p.samples) (swBy[s.ch] = swBy[s.ch] || []).push(s);
+let cells = [];
+
+const loadImg = (u) => new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = bad; im.src = u; });
+const lumOf = (d, i) => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+const isRed = (d, i) => d[i] > d[i + 1] + 45 && d[i] > d[i + 2] + 45;
+
+// dark rubbing panels on a photographed album spread: runs of mostly-dark columns, then their dark rows
+function findPanels(im) {
+  const W = 480, H = Math.round(im.height * W / im.width);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, W, H);
+  const d = g.getImageData(0, 0, W, H).data;
+  const dark = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) dark[i] = lumOf(d, i * 4) < 95 ? 1 : 0;
+  // white strokes interrupt the dark panel, so profiles are smoothed, thresholded low, and runs separated by
+  // small gaps (a long vertical stroke) are merged
+  const smooth = (v, r) => v.map((_, i) => { let s = 0, c = 0; for (let k = -r; k <= r; k++) { const j = i + k; if (j >= 0 && j < v.length) { s += v[j]; c++; } } return s / c; });
+  const runsOf = (v, thr, gapMax, minLen) => {
+    const out = []; let s = -1;
+    for (let i = 0; i <= v.length; i++) { const on = i < v.length && v[i] > thr; if (on && s < 0) s = i; if (!on && s >= 0) { out.push([s, i]); s = -1; } }
+    const merged = []; for (const r of out) { const l = merged[merged.length - 1]; if (l && r[0] - l[1] <= gapMax) l[1] = r[1]; else merged.push(r.slice()); }
+    return merged.filter(r => r[1] - r[0] >= minLen);
+  };
+  const colRaw = new Float32Array(W); for (let x = 0; x < W; x++) { let n = 0; for (let y = 0; y < H; y++) n += dark[y * W + x]; colRaw[x] = n / H; }
+  const col = smooth(Array.from(colRaw), 4);
+  const k = im.width / W;
+  return runsOf(col, 0.3, W * 0.03, W * 0.2).map(([x0, x1]) => {
+    const rowRaw = []; for (let y = 0; y < H; y++) { let n = 0; for (let x = x0; x < x1; x++) n += dark[y * W + x]; rowRaw.push(n / (x1 - x0)); }
+    const rr = runsOf(smooth(rowRaw, 4), 0.3, H * 0.03, H * 0.1);
+    if (!rr.length) return null;
+    const best = rr.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a));
+    return [x0 * k, best[0] * k, x1 * k, best[1] * k];
+  }).filter(p => p && p[3] - p[1] > im.height * 0.5).sort((a, b) => b[0] - a[0]);   // right panel first
+}
+
+// light strokes on a dark panel → ink mask (red seals excluded)
+function panelInk(g, box) {
+  const ins = 0.015 * (box[2] - box[0]);
+  const x0 = Math.round(box[0] + ins), y0 = Math.round(box[1] + ins), x1 = Math.round(box[2] - ins), y1 = Math.round(box[3] - ins);
+  const W = x1 - x0, H = y1 - y0, d = g.getImageData(x0, y0, W, H).data;
+  const lum = new Float32Array(W * H); for (let i = 0; i < W * H; i++) lum[i] = lumOf(d, i * 4);
+  const thr = SK.otsu(lum);
+  const ink = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) ink[i] = lum[i] > thr && !isRed(d, i * 4) ? 1 : 0;
+  return { ink, W, H, x0, y0 };
+}
+
+// split a panel into n cells at the emptiest rows
+function splitRows(P, n) {
+  const prof = new Float32Array(P.H); for (let y = 0; y < P.H; y++) { let s = 0; for (let x = 0; x < P.W; x++) s += P.ink[y * P.W + x]; prof[y] = s; }
+  const sm = prof.map((_, y) => { let s = 0, c = 0; for (let k = -12; k <= 12; k++) { const j = y + k; if (j >= 0 && j < P.H) { s += prof[j]; c++; } } return s / c; });
+  const cuts = [0];
+  for (let i = 1; i < n; i++) { const lo = Math.round(P.H * (i / n - 0.17)), hi = Math.round(P.H * (i / n + 0.17)); let b = lo; for (let y = lo; y < hi; y++) if (sm[y] < sm[b]) b = y; cuts.push(b); }
+  cuts.push(P.H);
+  return cuts.slice(0, -1).map((c, i) => [c, cuts[i + 1]]);
+}
+
+function cellBitmap(P, r0, r1) {
+  // tight box around the ink of this row band (stray specks ignored by a 0.5% row/col threshold)
+  let x0 = P.W, x1 = 0, y0 = r1, y1 = r0;
+  const colN = new Int32Array(P.W), rowN = new Int32Array(r1 - r0);
+  for (let y = r0; y < r1; y++) for (let x = 0; x < P.W; x++) if (P.ink[y * P.W + x]) { colN[x]++; rowN[y - r0]++; }
+  const tc = (r1 - r0) * 0.004, tr = P.W * 0.004;
+  for (let x = 0; x < P.W; x++) if (colN[x] > tc) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+  for (let y = 0; y < r1 - r0; y++) if (rowN[y] > tr) { y0 = Math.min(y0, y + r0); y1 = Math.max(y1, y + r0); }
+  if (x1 <= x0 || y1 <= y0) return null;
+  const pad = 12; x0 = Math.max(0, x0 - pad); x1 = Math.min(P.W - 1, x1 + pad); y0 = Math.max(r0, y0 - pad); y1 = Math.min(r1 - 1, y1 + pad);
+  const w = x1 - x0 + 1, h = y1 - y0 + 1;
+  const m = document.createElement('canvas'); m.width = w; m.height = h;
+  const g = m.getContext('2d'); const id = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = P.ink[(y + y0) * P.W + x + x0] ? 0 : 255, k = (y * w + x) * 4; id.data[k] = id.data[k + 1] = id.data[k + 2] = v; id.data[k + 3] = 255; }
+  g.putImageData(id, 0, 0);
+  const sc = 340 / Math.max(w, h), W = Math.round(w * sc), H = Math.round(h * sc);
+  const u = document.createElement('canvas'); u.width = W; u.height = H;
+  const ug = u.getContext('2d', { willReadFrequently: true }); ug.imageSmoothingEnabled = true; ug.imageSmoothingQuality = 'high'; ug.drawImage(m, 0, 0, W, H);
+  const bmp = SK.bitmapFromCanvas(ug, W, H, { threshold: 128 });
+  // stone texture: drop small white flecks (a stroke is a long component; a fleck is a small blob)
+  let ink = 0;
+  for (const c of SK.components(bmp, W, H, 1, 8)) { if (c.px.length < 0.0015 * W * H) for (const j of c.px) bmp[j] = 0; else ink += c.px.length; }
+  if (ink < 0.01 * W * H) return null;            // an empty or near-empty cell
+  // chipped stone: 李陽冰's 玉箸 line has an even width, so a component much thicker than the pen that is
+  // not stroke-shaped (compact: little length for its area) is damage, not writing
+  const dt = SK.distanceTransform(bmp, W, H);
+  const comps = SK.components(bmp, W, H, 1, 8).map(c => { let m = 0; for (const j of c.px) m = Math.max(m, dt[j]); return { c, m }; });
+  const big = comps.filter(o => o.c.px.length > 0.004 * W * H).map(o => o.m).sort((a, b) => a - b);
+  const r = big.length ? big[big.length >> 1] : 0;
+  for (const o of comps) {
+    const len = o.c.px.length / Math.max(1, 2 * o.m);           // rough length of a band of this width
+    if (r && o.m > 1.6 * r && len < 6 * o.m) for (const j of o.c.px) bmp[j] = 0;
+  }
+  // show the cleaned bitmap
+  const id2 = ug.createImageData(W, H); for (let i = 0; i < W * H; i++) { const v = bmp[i] ? 0 : 255; id2.data[i * 4] = id2.data[i * 4 + 1] = id2.data[i * 4 + 2] = v; id2.data[i * 4 + 3] = 255; }
+  ug.putImageData(id2, 0, 0);
+  return { bmp, W, H, canvas: u };
+}
+
+// Rubbing strokes have ragged, chipped edges, so the check tolerates them: recall = source ink covered by the
+// trace drawn 1.4× wide, precision = trace drawn 0.6× wide lying on ink. Tiny holes (specks inside a stroke)
+// do not count as enclosed spaces.
+function quality(b, t) {
+  const draw = (k) => {
+    const c = document.createElement('canvas'); c.width = b.W; c.height = b.H;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#fff'; g.fillRect(0, 0, b.W, b.H); g.strokeStyle = '#000'; g.lineCap = g.lineJoin = 'round';
+    for (const s of t.strokes) { g.lineWidth = (s.sw || t.width) * k; g.beginPath(); s.pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); if (s.closed) g.closePath(); g.stroke(); }
+    const d = g.getImageData(0, 0, b.W, b.H).data, out = new Uint8Array(b.W * b.H);
+    for (let i = 0; i < b.W * b.H; i++) out[i] = d[i * 4] < 128 ? 1 : 0;
+    return out;
+  };
+  const wide = draw(1.4), thin = draw(0.6), drawn = draw(1);
+  // recall counts only ink pieces the trace touches: a scratch dropped as a whole is not a miss
+  const counted = new Uint8Array(b.W * b.H);
+  for (const c of SK.components(b.bmp, b.W, b.H, 1, 8)) if (c.px.some(j => wide[j])) for (const j of c.px) counted[j] = 1;
+  let n = 0, cov = 0, m = 0, on = 0;
+  for (let i = 0; i < b.W * b.H; i++) { if (counted[i]) { n++; if (wide[i]) cov++; } if (thin[i]) { m++; if (b.bmp[i]) on++; } }
+  const rec = cov / Math.max(1, n), prec = on / Math.max(1, m);
+  const minHole = 2.2 * t.width * t.width;
+  const holes = (img) => SK.components(img, b.W, b.H, 0, 4).filter(c => !c.border && c.px.length > minHole).length;
+  // h is reported for review only and not stored: on rubbings, ragged edges open and close hairline gaps, so
+  // the enclosed-space count disagrees by one even for correct traces
+  return { f: +(2 * rec * prec / Math.max(1e-6, rec + prec)).toFixed(3), hView: holes(drawn) - holes(b.bmp) };
+}
+
+// Scratches and chips in the stone trace as short strokes floating apart from the writing. A real separate
+// stroke in this style is long (二, 川, the bars of 上); a short one always touches another stroke.
+function dropScratches(t) {
+  const S = t.strokes, w = t.width;
+  let y0 = Infinity, y1 = -Infinity; for (const s of S) for (const p of s.pts) { y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+  const H = y1 - y0, len = (p) => { let L = 0; for (let i = 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return L; };
+  const near = (s, o) => { for (const p of s.pts) for (const q of o.pts) if (Math.hypot(p[0] - q[0], p[1] - q[1]) < 1.5 * w) return true; return false; };
+  return S.filter(s => len(s.pts) >= 0.12 * H || S.some(o => o !== s && near(s, o)));
+}
+
+const countsMap = () => { const o = {}; $('counts').value.split(',').map(s => s.trim()).filter(Boolean).forEach(s => { const [k, v] = s.split('='); o[k.trim()] = +v; }); return o; };
+
+async function run() {
+  $('run').disabled = true; $('grid').innerHTML = ''; cells = [];
+  const files = (await (await fetch('/api/list?dir=' + encodeURIComponent($('dir').value))).json()).filter(f => /\.(jpe?g|png)$/i.test(f)).sort();
+  const counts = countsMap();
+  for (const f of files) {
+    const page = f.replace(/\.\w+$/, '');
+    const im = await loadImg('/' + $('dir').value.replace(/^\/+/, '') + '/' + f);
+    const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+    const panels = findPanels(im);
+    const per = counts[page] != null ? counts[page] : 2;
+    if (!panels.length || !per) continue;
+    for (const [pi, box] of panels.entries()) {
+      const P = panelInk(g, box);
+      for (const [ci, [r0, r1]] of splitRows(P, per).entries()) {
+        const b = cellBitmap(P, r0, r1);
+        cells.push({ page, panel: pi, cell: ci, b, crop: [P.x0, P.y0 + r0, P.W, r1 - r0], im });
+      }
+    }
+    $('status').textContent = `${page}: ${panels.length} panels · ${cells.length} cells`;
+    await new Promise(r => setTimeout(r));
+  }
+  // trace
+  for (const [i, c] of cells.entries()) {
+    if (!c.b) continue;
+    // minLen 1.8 pens: a chip touching a stroke leaves a short stub, and this style has almost no strokes
+    // that short (dots are traced separately)
+    c.t = SK.traceBitmap(c.b.bmp, c.b.W, c.b.H, { blur: Math.max(1, Math.round(c.b.W / 150)), close: 0.45, bridge: 2.4, smooth: 0.85, minLen: 1.8, dots: $('dots').checked });
+    if (c.t) c.t.strokes = dropScratches(c.t);
+    if (c.t && c.t.strokes.length) c.q = quality(c.b, c.t);
+    if (i % 10 === 0) { $('status').textContent = `traced ${i + 1}/${cells.length}`; await new Promise(r => setTimeout(r)); }
+  }
+  assign();
+  $('run').disabled = false; $('save').disabled = false;
+}
+
+// give cells their characters in reading order, sample them, and check each against 說文 (drift shows as a run of misses)
+function assign() {
+  const text = Array.from($('text').value.replace(/\s+/g, ''));
+  const hs = cells.filter(c => c.t).map(c => { let a = 1e9, z = -1e9; for (const s of c.t.strokes) for (const p of s.pts) { a = Math.min(a, p[1]); z = Math.max(z, p[1]); } return (z - a) / c.b.H; }).sort((a, b) => a - b);
+  const refFrac = hs[Math.floor(hs.length * 0.6)] || 0.8;
+  cells.forEach((c, i) => {
+    c.ch = text[i] || '';
+    c.sample = null; c.sim = null;
+    if (!c.t || !c.ch || c.ch === '□') return;
+    c.sample = LRN.sampleFromTrace(c.t, { ch: c.ch, refH: refFrac * c.b.H, src: $('part').value, ref: $('part').value + ':' + c.page + '/' + (c.panel + 1) + '.' + (c.cell + 1) });
+    Object.assign(c.sample, c.q || {});
+    const ref = swBy[c.ch];
+    if (ref) { const d = LRN.descriptor(c.sample); c.sim = Math.max(...ref.map(r => LRN.similarity(d, LRN.descriptor(r)))); }
+  });
+  render();
+}
+
+function render() {
+  const grid = $('grid'); grid.innerHTML = '';
+  let last = '';
+  for (const c of cells) {
+    if (c.page !== last) { const h = document.createElement('div'); h.className = 'page'; h.textContent = c.page; grid.appendChild(h); last = c.page; }
+    const el = document.createElement('div'); el.className = 'cell';
+    const rough = c.q && c.q.f < 0.84;
+    if (!c.ch || c.ch === '□') el.classList.add('skip'); else if (rough) el.classList.add('bad'); else if (c.sim != null && c.sim < 0.6) el.classList.add('warn');
+    const T = 96, cv = document.createElement('canvas'); cv.width = T * 2 + 4; cv.height = T;
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, T);
+    if (c.b) {
+      const k = Math.min(T / c.b.W, T / c.b.H);
+      g.drawImage(c.b.canvas, 0, 0, c.b.W * k, c.b.H * k);
+      if (c.t) { g.strokeStyle = '#a22'; g.lineWidth = 1.6; g.lineCap = 'round'; for (const s of c.t.strokes) { g.beginPath(); s.pts.forEach((p, i) => i ? g.lineTo(T + 4 + p[0] * k, p[1] * k) : g.moveTo(T + 4 + p[0] * k, p[1] * k)); if (s.closed) g.closePath(); g.stroke(); } }
+    }
+    el.appendChild(cv);
+    const cap = document.createElement('div');
+    cap.textContent = `${c.ch || '–'} · ${c.sim != null ? 'sim ' + c.sim.toFixed(2) : ''} ${c.q ? 'f' + c.q.f + (c.q.hView ? ' h' + c.q.hView : '') : ''}`;
+    el.appendChild(cap); grid.appendChild(el);
+  }
+  const used = cells.filter(c => c.sample);
+  const sims = used.filter(c => c.sim != null).map(c => c.sim).sort((a, b) => a - b);
+  $('log').textContent = `${cells.length} cells · ${used.length} with text · rough ${used.filter(c => c.q && c.q.f < 0.84).length} · ` +
+    `similarity to 說文 (median ${sims.length ? sims[sims.length >> 1].toFixed(2) : '-'}) · text ${Array.from($('text').value.replace(/\s+/g, '')).length} chars`;
+}
+
+async function save() {
+  const part = $('part').value.trim();
+  const samples = cells.filter(c => c.sample).map(c => c.sample);
+  const body = '/* Generated by tools/album.html from photographed rubbing albums (' + (TITLE[part] || part) + ').\n' +
+    ' * Strokes are centre-lines in a 0..100 box, w = stroke width; f/h = trace quality (see js/db.js). */\n' +
+    '(window.ZHUAN_DB_PARTS = window.ZHUAN_DB_PARTS || []).push(' + JSON.stringify({ name: part, title: TITLE[part] || part, license: 'Public domain', samples }) + ');\n';
+  const r = await fetch('/api/save?file=data/db-' + part + '.js', { method: 'POST', body });
+  $('status').textContent = JSON.stringify(await r.json());
+}
+
+$('run').onclick = run; $('save').onclick = save;
+$('text').oninput = () => { if (cells.length) assign(); };
+$('counts').onchange = () => { if (cells.length) run(); };
+const q = new URLSearchParams(location.search);
+if (q.get('auto')) run();
+</script>
+</body>
+</html>

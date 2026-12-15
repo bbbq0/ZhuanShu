@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>篆書 specimen sheet</title>
+<style>
+  body { margin: 0; background: #f6efdf; font-family: system-ui, sans-serif; }
+  p { margin: 8px 12px; color: #7a6f5c; font-size: 13px; }
+  svg { width: 100%; height: auto; display: block; }
+</style>
+</head>
+<body>
+<p>Specimen sheet of the built-in library: <code>specimen.html?chars=天地人&amp;cols=8&amp;variant=0&amp;weight=5</code>. Without <code>chars</code> it shows every character. Each one is drawn with no randomness.</p>
+<div id="out"></div>
+<script src="js/engine.js"></script>
+<script src="js/glyphs.js"></script>
+<script>
+  const q = new URLSearchParams(location.search);
+  const lib = new Zhuan.Library();
+  lib.addComponents(ZHUAN_COMPONENTS); lib.addComponents(ZHUAN_EXTRA_COMPONENTS);
+  lib.addChars(ZHUAN_CHARS); lib.addAliases(ZHUAN_ALIASES);
+  const chars = q.get('chars') ? Array.from(q.get('chars')) : lib.allChars();
+  const cols = +q.get('cols') || 10;
+  const P = { weight: +q.get('weight') || 5, roundness: 0.85, aspect: 1.38, evenness: 0.35, topDensity: 0.15, randomness: 0, randomVariants: false };
+  const variant = q.get('variant') != null ? +q.get('variant') : undefined;
+  const cw = 100, ch = 100 * P.aspect;
+  let s = '';
+  chars.forEach((c, k) => {
+    const g = Zhuan.makeGlyph(lib, c, P, k + 1, { variant });
+    const x = (k % cols) * cw * 1.1, y = Math.floor(k / cols) * (ch + 16);
+    s += `<g transform="translate(${x} ${y})"><rect width="${cw}" height="${ch}" fill="none" stroke="#e5d9bf" stroke-width="1"/>` +
+      g.strokes.map(st => `<path d="${Zhuan.cmdsToD(st.cmds)}"/>`).join('') +
+      `<text x="2" y="${ch + 12}" font-size="11" fill="#a33" stroke="none">${c}${g.nCand > 1 ? ' ×' + g.nCand : ''}</text></g>`;
+  });
+  const rows = Math.ceil(chars.length / cols);
+  const W = cols * cw * 1.1, H = rows * (ch + 16);
+  document.getElementById('out').innerHTML = `<svg viewBox="-4 -4 ${W + 8} ${H + 8}"><g fill="none" stroke="#111" stroke-width="${P.weight}" stroke-linecap="round" stroke-linejoin="round">${s}</g></svg>`;
+</script>
+</body>
+</html>

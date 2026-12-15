@@ -1,0 +1,21 @@
+# Seal fonts are commercial typefaces: add your own licensed copies (see README, "Adding the seal fonts")
+fonts/
+data/db-font-*.js
+data/font-sources.js
+
+# regenerated from the app (placement-model training rows) and local picture-learned samples
+data/placement-train.json
+data/db-learned.js
+samples/
+
+# download caches, Python environment, logs
+tools/cache/
+tools/.venv/
+tools/__pycache__/
+tools/fetch.log
+__pycache__/
+*.log
+
+# local tool settings
+.claude/
+.vs/

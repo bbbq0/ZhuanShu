@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>篆書生成器 · Zhuan Shu Generator</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header>
+  <h1><span class="seal-mark">篆</span> 篆書生成器 <small>Zhuan Shu · small-seal script generator</small></h1>
+</header>
+
+<div class="app">
+  <aside class="panel">
+    <section>
+      <label class="lbl" for="text">Text 文字 <span class="hint">(simplified input is mapped where possible)</span></label>
+      <textarea id="text" rows="3" spellcheck="false">明月清風</textarea>
+      <div class="row">
+        <button id="gen" class="primary">⟳ Generate</button>
+        <label class="inline">seed <input id="seed" type="number" value="1"></label>
+      </div>
+    </section>
+
+    <section>
+      <h3>Style 書體</h3>
+      <select id="preset">
+        <option value="xiaozhuan">小篆 Small seal (standard)</option>
+        <option value="yuzhu">玉箸篆 Jade-chopstick (thick, round)</option>
+        <option value="tiexian">鐵線篆 Iron-wire (thin, taut)</option>
+        <option value="miuzhuan">繆篆 Seal-carving (square, full)</option>
+        <option value="custom">Custom</option>
+      </select>
+      <div class="sliders">
+        <label>Stroke width <output></output><input id="weight" type="range" min="1" max="14" step="0.25"></label>
+        <label title="0 = an even pen. Higher: strokes with a measured width keep more of it; even-pen sources (the fonts) get a brush's pattern: long strokes and verticals heavier, short ticks lighter. Outer strokes never go thinner than the pen.">Stroke width variation <output></output><input id="widthVar" type="range" min="0" max="1" step="0.01" value="0.25"></label>
+        <label>Height / width <output></output><input id="aspect" type="range" min="0.8" max="1.8" step="0.01"></label>
+        <label>Even spacing 均間 <output></output><input id="evenness" type="range" min="0" max="1" step="0.01"></label>
+        <label>Top-dense, long legs 上緊下鬆 <output></output><input id="topDensity" type="range" min="-0.3" max="0.6" step="0.01"></label>
+        <label>Cell margin <output></output><input id="margin" type="range" min="0" max="25" step="0.5"></label>
+        <label>Randomness <output></output><input id="randomness" type="range" min="0" max="1.5" step="0.01"></label>
+        <label title="Dense glyphs (龍, 讀 …) get thinner strokes so they don't clog. Above 0.7 thinning also starts on less dense glyphs.">Thin crowded glyphs <output></output><input id="thinCrowded" type="range" min="0" max="1" step="0.01"></label>
+        <label title="Pull each stroke toward how its stroke type (arch, bow, turn, leg …) is usually written across the database. Ends and joints are kept.">Typical stroke shapes <output></output><input id="archetype" type="range" min="0" max="1" step="0.01"></label>
+        <label title="Stroke model: how far each stroke may wander from its own shape, within what authentic strokes show. A new draw on every Generate.">Learned stroke variation <output></output><input id="strokeVar" type="range" min="0" max="1.5" step="0.01" value="0.4"></label>
+        <label title="Stroke model: pull each stroke toward the model's own rebuilt version of it. The model has only seen clean strokes, so tracing faults (jogs, wiggles, overshoots) are left out. Moves at most about one pen.">Clean strokes with the model <output></output><input id="strokeClean" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+      </div>
+      <label class="check"><input id="randomVariants" type="checkbox"> Random layout / component variants</label>
+      <h4 class="subhead" title="These only act on characters no source has, which the app builds from parts of other characters.">Composed characters only</h4>
+      <div class="sliders">
+        <label>Component gap <output></output><input id="gap" type="range" min="0" max="0.14" step="0.005"></label>
+        <label>Balance composed parts <output></output><input id="balance" type="range" min="0" max="1" step="0.01"></label>
+        <label title="Placement model (trained on two-part authentic glyphs): where the split between two parts falls and how tall or wide each part sits beside the other (a small 口 beside a tall part sits high). 0 = the old rules; pairs seen in authentic glyphs keep their measured split.">Learned placement <output></output><input id="placement" type="range" min="0" max="1" step="0.01" value="1"></label>
+      </div>
+      <label class="check"><input id="showConstructed" type="checkbox"> Also offer composed / hand-built forms</label>
+      <label class="check" title="Composed glyphs: pick component variants whose facing edges fit together, then kern them to the closest approach authentic glyphs show"><input id="integrate" type="checkbox" checked> Fit components together (kerning)</label>
+      <div id="dbSources" class="sources"></div>
+    </section>
+
+    <section>
+      <h3>Layout 章法</h3>
+      <select id="layout">
+        <option value="vertical">Vertical columns, right → left</option>
+        <option value="horizontal">Horizontal rows, left → right</option>
+        <option value="seal">Seal stamp 印章</option>
+      </select>
+      <div class="sliders">
+        <label>Characters per line <output></output><input id="perLine" type="range" min="1" max="16" step="1"></label>
+        <label>Character spacing <output></output><input id="charGap" type="range" min="-0.1" max="0.8" step="0.01"></label>
+        <label>Line spacing <output></output><input id="lineGap" type="range" min="0" max="1" step="0.01"></label>
+      </div>
+      <div id="sealOpts">
+        <select id="sealType">
+          <option value="zhu">朱文 red characters, border</option>
+          <option value="bai">白文 white characters on red</option>
+        </select>
+        <label>Border width <output></output><input id="border" type="range" min="0" max="4" step="0.1"></label>
+      </div>
+      <div class="row colors">
+        <label class="inline">ink <input id="ink" type="color" value="#1b1b1b"></label>
+        <label class="inline">paper <input id="paper" type="color" value="#f6efdf"></label>
+        <label class="inline">seal <input id="sealColor" type="color" value="#b3261e"></label>
+      </div>
+      <label class="check"><input id="transparent" type="checkbox"> Transparent background on export</label>
+      <label class="check"><input id="skeleton" type="checkbox"> Show centerlines &amp; control points</label>
+    </section>
+
+    <section>
+      <h3>Export 匯出</h3>
+      <div class="row wrap">
+        <button data-export="svg">SVG</button>
+        <button data-export="png">PNG</button>
+        <button data-export="json">JSON curves</button>
+        <button data-export="dxf">DXF</button>
+      </div>
+      <label class="inline">PNG scale <input id="pngScale" type="number" min="1" max="20" value="4" style="width:4em"></label>
+      <p class="hint">SVG keeps true Bézier centerlines with a round pen; JSON holds control points + Bézier segments; DXF holds width-tagged polylines for CAD / laser / CNC.</p>
+    </section>
+  </aside>
+
+  <main>
+    <div id="stage" class="stage"></div>
+    <div id="status" class="status"></div>
+    <p class="hint">Click a character to re-roll it. Shift-click to step through its alternative forms (layouts / variants / simplified→traditional choices).</p>
+
+    <nav class="tabs">
+      <button data-tab="about" class="active">About 篆書</button>
+      <button data-tab="library">Library 字庫</button>
+      <button data-tab="learn">Learn from picture 學字</button>
+      <button data-tab="strokes">Strokes 筆畫</button>
+      <button data-tab="editor">Glyph editor 造字</button>
+      <button data-tab="font">Trace a font 描字</button>
+    </nav>
+
+    <section id="tab-learn" class="tab">
+      <p>Teach the database from a photo or scan of real seal writing: a rubbing (拓本), a calligraphy sheet or a dictionary page. The image is split into character cells, each cell is traced into centre-line strokes, and you label the cells with the text. New samples join the layout group they resemble. When the same character is written with a different arrangement (left-right vs top-bottom …), it starts a new group, so two arrangements are never averaged together.</p>
+      <div class="row wrap">
+        <label class="filebtn">Open image…<input id="scFile" type="file" accept="image/*"></label>
+        <select id="scSample"><option value="">…or a bundled sample</option><option value="samples/yishanbei.jpg">嶧山碑 rubbing (徐鉉 recut)</option><option value="samples/yang-yisun.webp">楊沂孫 篆書 sheet</option></select>
+        <label class="inline">source name <input id="scSource" placeholder="e.g. 嶧山碑" style="width:9em"></label>
+      </div>
+      <div class="row wrap">
+        <label class="inline">ink <select id="scPolarity"><option value="auto">auto</option><option value="dark">dark on light</option><option value="light">light on dark (rubbing)</option></select></label>
+        <label class="inline"><input id="scNoRed" type="checkbox" checked> ignore red (seals, ruling)</label>
+        <label class="inline">order <select id="scOrder"><option value="v">vertical, right→left</option><option value="h">horizontal, left→right</option></select></label>
+        <label class="inline">columns <input id="scCols" type="number" min="0" value="0" style="width:4em"></label>
+        <label class="inline">rows <input id="scRows" type="number" min="0" value="0" style="width:4em"></label>
+        <label class="inline">denoise <input id="scDenoise" type="range" min="0" max="4" step="1" value="1"></label>
+        <label class="inline">smooth strokes <input id="scSmooth" type="range" min="0.2" max="1.6" step="0.05" value="0.85"></label>
+        <button id="scDetect">Detect cells</button>
+      </div>
+      <p class="hint">Drag on the image to limit the region (leave out colophons and small text). 0 columns/rows = detect from blank gutters. Click a cell to skip/include it.</p>
+      <label class="lbl">Text in reading order (one char per cell; <code>□</code> or <code>?</code> skips a cell; line breaks are ignored)</label>
+      <textarea id="scText" rows="3" spellcheck="false"></textarea>
+      <div class="row wrap"><button id="scTrace" class="primary">Trace cells</button><button id="scAdd" disabled>Add accepted to database</button><span id="scMsg" class="hint"></span></div>
+      <div class="scan-wrap"><canvas id="scCanvas"></canvas></div>
+      <div id="scResults" class="sc-results"></div>
+      <h4>Database</h4>
+      <p class="hint" id="dbInfo"></p>
+      <div class="row wrap"><button id="dbExport">Export learned samples (JSON)</button><label class="filebtn">Import…<input id="dbImport" type="file" accept=".json"></label><button id="dbSave">Save to data/db-learned.js</button><button id="dbRemoveSrc">Remove samples from this source</button><button id="dbReviewBtn">Review / delete samples</button></div>
+      <div class="row"><input id="dbFilter" placeholder="filter: characters or source" style="flex:1"></div>
+      <div id="dbReview" class="db-review"></div>
+    </section>
+
+    <section id="tab-strokes" class="tab">
+      <p>Small-seal writing uses a small set of basic strokes. Every learned stroke is classified into one of the types below, and the average shape of each type (the <i>archetype</i>, drawn in red) is learned from the database. Hand-built and composed characters are pulled toward these archetypes (<i>Human stroke shapes</i>). Endpoints and size are kept, so joints stay joined, but each stroke bends the way it is actually written.</p>
+      <div id="strokeTypes" class="stroke-types"></div>
+    </section>
+
+    <section id="tab-about" class="tab active">
+      <div class="about">
+        <h3>What is Zhuan Shu?</h3>
+        <p><b>篆書 (seal script)</b> is the family of Chinese scripts before clerical script (隸書). <b>大篆 Great seal</b> covers Zhou bronze inscriptions (金文), the 籀文 of the Zhou court and the Stone-drum inscriptions (石鼓文): irregular, more pictorial, with many variant forms. <b>小篆 Small seal</b> is the Qin standard: tradition credits Li Si (李斯) with unifying it around 221 BCE. Xu Shen's 說文解字 (c. 100 CE) records about 9,353 small-seal characters under 540 radicals (部首). It is the main reference for the forms modelled here.</p>
+        <h3>Visual grammar this app models</h3>
+        <ul>
+          <li><b>Equal-width lines.</b> Every stroke is drawn with a centered brush tip (中鋒), so it has the same width from end to end, with rounded ends and no hook or flick. The app therefore stores a <i>centerline</i> (polyline or spline) and strokes it with one round pen. That makes every glyph resolution-independent.</li>
+          <li><b>Round turns (圓轉).</b> Corners turn as arcs, not as the sharp folds of later scripts. The app keeps each source's own turns.</li>
+          <li><b>Tall rectangle, symmetry.</b> Each character sits in a cell of about 1 : 1.3–1.5. Many characters are mirror-symmetric.</li>
+          <li><b>Even spacing (等距).</b> Parallel strokes are spaced evenly, so the whole cell looks uniformly gray. The <i>Even spacing</i> control finds horizontal and vertical stroke levels and moves them toward equal intervals.</li>
+          <li><b>上緊下鬆.</b> The upper part is dense and the lower strokes hang down long and open.</li>
+          <li><b>Components keep their full form.</b> Seal script has no reduced radicals: left-side water is the whole 水 squeezed narrow, not 氵, and 心, 手, 人, 示, 衣 and 肉 likewise stay whole. The app composes characters from whole components with IDS operators (⿰⿱⿴…), and stroke width stays uniform when a component is scaled.</li>
+          <li><b>Variable layout.</b> The same character can arrange its parts in different ways, e.g. 群/羣, 秋/秌, 夠 left/right, 星 with 晶 or 日. Ratios also shift slightly from one hand to another. <i>Random variants</i> and <i>Randomness</i> model this. Randomness uses a smooth displacement field, so strokes that touch stay joined.</li>
+          <li><b>Not 1:1 with modern characters.</b> Seal forms map more closely to traditional characters, but not exactly: 云 is the original form of 雲, 里/裡 are distinct, and 從 has the seal ancestor 从. Simplified input is mapped where the library knows the correspondence. Shift-click cycles the candidates.</li>
+        </ul>
+        <h3>Styles</h3>
+        <ul>
+          <li><b>玉箸篆 Jade-chopstick:</b> thick, perfectly round lines. Associated with Li Si and Li Yangbing (李陽冰).</li>
+          <li><b>鐵線篆 Iron-wire:</b> thin, taut, wire-like lines.</li>
+          <li><b>繆篆 / 印篆:</b> Han seal-carving style. Curves are squared off and strokes are stretched to fill the square seal face.</li>
+          <li>Not modelled: 九疊篆 (strokes folded many times to fill the seal), 懸針篆 (tapering needle tails) and the free forms of 金文. These either break the equal-width rule or need a different construction.</li>
+        </ul>
+        <h3>Where the forms come from</h3>
+        <p>Characters are drawn from <b>learned samples</b> first. These are centre-line tracings of real seal writing, currently the 嶧山碑 rubbing and a 楊沂孫 sheet. Repeated samples of one layout are blended for natural variation. A character with no sample is <b>composed</b> from its parts: the components are learned from other characters (e.g. 水 on the left, learned from 流 澤 滅), with split ratios that equalise stroke spacing, and neighbouring parts bend slightly to give way to each other. Hand-modelled shapes are only a fallback. The status line under the characters says which source each one uses. Teach the app more characters under <i>Learn from picture</i>.</p>
+      </div>
+    </section>
+
+    <section id="tab-library" class="tab">
+      <p class="hint"><input id="libFilter" type="search" placeholder="Find characters…" style="width:12em"> Click a character to append it to the text. <span id="libCount"></span></p>
+      <div id="library" class="library"></div>
+    </section>
+
+    <section id="tab-editor" class="tab">
+      <div class="editor">
+        <div>
+          <svg id="pad" viewBox="-5 -5 110 110" width="340" height="340"></svg>
+          <div class="row wrap">
+            <button id="edNew">+ New stroke</button>
+            <button id="edSmooth">Toggle spline ~</button>
+            <button id="edClose">Toggle closed</button>
+            <button id="edUndo">Undo point</button>
+            <button id="edDel">Delete stroke</button>
+            <button id="edClear">Clear</button>
+          </div>
+          <p class="hint">Click empty space to add a point to the active stroke. Drag a point to move it. Alt-click a point to delete it. The grid is 0–100.</p>
+        </div>
+        <div class="edside">
+          <label class="lbl">Character / component name</label>
+          <div class="row"><input id="edName" value="女" style="width:6em"><button id="edLoad">Load current form</button></div>
+          <label class="lbl">Strokes (one per line: <code>x y x y …</code>, <code>~</code> = spline, <code>z</code> = closed)</label>
+          <textarea id="edDSL" rows="9" spellcheck="false"></textarea>
+          <div class="row wrap"><button id="edSave" class="primary">Save strokes to library</button></div>
+          <label class="lbl">…or define it by composition (IDS), e.g. <code>⿰.36水木</code>, <code>⿱.3宀[!人]</code></label>
+          <div class="row"><input id="edIDS" placeholder="⿰水工" style="flex:1"><button id="edSaveIDS">Save composition</button></div>
+          <div class="row wrap">
+            <button id="edRemove">Remove custom entry</button>
+            <button id="edExport">Export custom library</button>
+            <label class="filebtn">Import…<input id="edImport" type="file" accept=".json"></label>
+          </div>
+          <p class="hint" id="edMsg"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-font" class="tab">
+      <p>Use a small-seal font that is installed on this computer or loaded from a file to fill in characters the library lacks. Each glyph is rendered, thinned to a 1-pixel skeleton (Zhang–Suen), traced into centerline paths and smoothed into splines. It can then be restyled like any built-in glyph. This works because seal strokes have uniform width. Make sure the font's license allows this use.</p>
+      <div class="row wrap">
+        <label class="filebtn">Load font file…<input id="fontFile" type="file" accept=".ttf,.otf,.woff,.woff2"></label>
+        <span>or installed family name</span>
+        <input id="fontFamily" placeholder="e.g. 方正小篆体">
+        <button id="fontUse">Use</button>
+      </div>
+      <label class="check"><input id="fontFill" type="checkbox" checked> Trace characters missing from the library</label>
+      <label class="check"><input id="fontPrefer" type="checkbox"> Prefer the font's forms over built-in ones</label>
+      <p class="hint" id="fontMsg">No font loaded.</p>
+    </section>
+  </main>
+</div>
+
+<script src="js/engine.js"></script>
+<script src="js/glyphs.js"></script>
+<script src="data/s2t.js"></script>
+<script src="js/skeleton.js"></script>
+<script src="js/learn.js"></script>
+<script src="js/db.js"></script>
+<script src="js/strokes.js"></script>
+<script src="js/strokevae.js"></script>
+<script src="data/stroke-vae.js"></script>
+<script src="js/placement.js"></script>
+<script src="data/placement-model.js"></script>
+<script src="js/trace.js"></script>
+<!-- data: decompositions + learned glyph database parts (each file pushes one part) -->
+<script src="data/ids.js"></script>
+<script src="data/db-shuowen.js"></script>
+<script src="data/db-liushutong.js"></script>
+<script src="data/db-liyangbing.js"></script>
+<script src="data/db-learned.js"></script>
+<!-- seal fonts traced with tools/harvest.html (optional; listed in data/font-sources.js) -->
+<script src="data/font-sources.js"></script>
+<script>(window.ZHUAN_FONT_DBS || []).forEach(f => document.write('<script src="' + f + '"><\/script>'));</script>
+<script src="js/scanner.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
