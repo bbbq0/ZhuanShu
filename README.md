@@ -2,7 +2,7 @@
 
 A dependency-free browser app that writes Chinese **small-seal script (小篆)**. Every character is a set of vector **centre-lines**: each stroke is a smooth spline of control points, drawn with one round pen of even width, as a seal-script brush or carving tool writes it. Nothing is a bitmap, so every glyph exports to SVG, PNG, JSON (control points and Béziers) or DXF at any size.
 
-**Try it:** <https://dchneric.github.io/ZhuanShu/> (GitHub Pages, public data only; the first visit takes 15–30 s to prepare, then the browser keeps the result).
+**Try it:** <https://bbbq0.github.io/ZhuanShu/> (GitHub Pages, public data only; the first visit takes 15–30 s to prepare, then the browser keeps the result).
 
 Glyphs are not drawn by hand. The app **traces authentic sources** (a 說文 corpus, a Tang stele, seal fonts you supply) into a database of centre-line strokes, **composes characters no source has** from parts cut out of the ones it knows, and uses two small neural networks, trained on those strokes, for stroke clean-up, variation and the placement of parts.
 
@@ -43,7 +43,7 @@ python tools/serve.py 8765
 
 Then open <http://localhost:8765/>. `tools/serve.py` is Python's `http.server` plus a save endpoint, so the tracing tools can write the glyph database into `data/`.
 
-The hosted copy at <https://dchneric.github.io/ZhuanShu/> is the same app served as static files: generating, layouts and exports all work, while the tools that write into `data/` (tracing, saving learned samples, exporting training rows) need the local server.
+The hosted copy at <https://bbbq0.github.io/ZhuanShu/> is the same app served as static files: generating, layouts and exports all work, while the tools that write into `data/` (tracing, saving learned samples, exporting training rows) need the local server.
 
 The first load builds a parts index from the database (about 15–30 s, with a "Preparing…" note). The browser keeps it in IndexedDB, so later loads show glyphs in about 2 s until the data changes.
 
